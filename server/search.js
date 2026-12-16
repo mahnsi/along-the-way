@@ -1,5 +1,6 @@
 // The search pipeline: route → places in a corridor → real detour times → hours, filters.
 import * as osm from './providers/osm.js';
+import * as transit from './providers/transit.js';
 import * as google from './providers/google.js';
 import { bbox, corridorRadius, nearestOnLine, resample, spreadAlong } from './geo.js';
 import { interpret } from './match.js';
@@ -8,15 +9,18 @@ import { ServiceError } from './http.js';
 
 const DIETS = ['vegetarian', 'vegan', 'halal', 'gluten_free'];
 const MAX_TABLE = 80;
+const MAX_TRANSIT = 300; // transit times are worked out here, so more places can be compared
 const MAX_RESULTS = 20;
 
 export class InputError extends Error {}
 
+const modeOf = m => (['walk', 'transit'].includes(m) ? m : 'drive');
+const MODE_NAME = { drive: 'driving', walk: 'walking', transit: 'transit' };
 const isPoint = p => p && Number.isFinite(+p.lat) && Number.isFinite(+p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180;
 
 export function validate(b) {
   if (!isPoint(b.from) || !isPoint(b.to)) throw new InputError('Choose both a start and a destination.');
-  const mode = b.mode === 'walk' ? 'walk' : 'drive';
+  const mode = modeOf(b.mode);
   const maxDetourMin = Math.min(30, Math.max(2, Math.round(+b.maxDetourMin || 10)));
   const wants = (Array.isArray(b.wants) ? b.wants : [])
     .map(w => String(w).trim().slice(0, 60))
@@ -68,12 +72,13 @@ export async function runSearch(body, progress = () => {}) {
   const step = (id, state, extra = {}) => progress({ step: id, state, ...extra });
   const noteFor = id => note => step(id, 'note', { note });
 
-  step('route', 'active', { message: q.mode === 'walk' ? 'Planning the walking route' : 'Planning the driving route' });
-  const base = await osm.route([q.from, q.to], q.mode, noteFor('route'));
+  step('route', 'active', { message: `Planning the ${MODE_NAME[q.mode]} route` });
+  const byTransit = q.mode === 'transit';
+  const base = byTransit ? await transit.route(q.from, q.to, q.leaveAt) : await osm.route([q.from, q.to], q.mode, noteFor('route'));
   step('route', 'done', { detail: `${km(base.distance)} · ${dur(base.duration)}` });
   const line = base.coords;
   const sampled = resample(line, Math.max(30, base.distance / 400));
-  const coarse = resample(line, Math.max(q.mode === 'walk' ? 150 : 1000, base.distance / 60));
+  const coarse = resample(line, Math.max({ walk: 150, transit: 300, drive: 1000 }[q.mode], base.distance / 60));
   const radius = corridorRadius(q.mode, q.maxDetourMin);
   const box = bbox(line, radius * 1.2);
   const wants = q.wants.map(interpret);
@@ -85,7 +90,8 @@ export async function runSearch(body, progress = () => {}) {
 
   // Closest candidates per want (straight-line distance to the route), then one shared detour table.
   const limit = q.provider === 'google' ? radius * 2 : radius * 1.2;
-  const perWantCap = Math.max(15, Math.floor(MAX_TABLE / wants.length));
+  const maxPlaces = byTransit ? MAX_TRANSIT : MAX_TABLE;
+  const perWantCap = Math.max(15, Math.floor(maxPlaces / wants.length));
   // Long trips: spread candidates along the route so they don't all come from the two cities at the ends.
   const buckets = Math.min(10, Math.max(1, Math.round(base.distance / 30000)));
   const nearest = perWant.map(list => {
@@ -99,7 +105,7 @@ export async function runSearch(body, progress = () => {}) {
   });
   const unique = [...new Map(nearest.flat().map(p => [p.id, p])).values()]
     .sort((a, b) => a.crow - b.crow)
-    .slice(0, MAX_TABLE);
+    .slice(0, maxPlaces);
 
   const found = new Set(perWant.flat().map(p => p.id)).size;
   step('places', 'done', {
@@ -111,7 +117,9 @@ export async function runSearch(body, progress = () => {}) {
   let times = new Map();
   if (unique.length) {
     step('detours', 'active', { message: `Working out the real extra time for ${unique.length} place${unique.length === 1 ? '' : 's'}` });
-    const table = await osm.detourTable(q.from, q.to, unique, q.mode, noteFor('detours'));
+    const table = byTransit
+      ? await transit.detourTable(q.from, q.to, unique, { leaveAt: q.leaveAt, base, maxDetourMin: q.maxDetourMin })
+      : await osm.detourTable(q.from, q.to, unique, q.mode, noteFor('detours'));
     unique.forEach((p, i) => {
       const { toPlace, toEnd } = table[i];
       if (toPlace == null || toEnd == null) return;
@@ -160,6 +168,7 @@ export async function runSearch(body, progress = () => {}) {
   return {
     provider: q.provider,
     route: { coords: line, duration: base.duration, distance: base.distance },
+    timetableDays: base.days || 0, // transit: another day's timetable was used
     leaveAt: q.leaveAt.toISOString(),
     wants: results,
   };
@@ -170,7 +179,12 @@ export async function runTrip(body) {
   const from = body.from, to = body.to;
   if (!isPoint(from) || !isPoint(to)) throw new InputError('Missing start or destination.');
   const stops = (body.stops || []).filter(isPoint).slice(0, 8);
-  const mode = body.mode === 'walk' ? 'walk' : 'drive';
+  const mode = modeOf(body.mode);
+  if (mode === 'transit') {
+    const leaveAt = body.leaveAt ? new Date(body.leaveAt) : new Date();
+    if (isNaN(leaveAt)) throw new InputError('That departure time is not valid.');
+    return transit.routeVia([from, ...stops, to], leaveAt);
+  }
   const r = await osm.route([from, ...stops, to], mode);
   return { coords: r.coords, duration: r.duration, distance: r.distance };
 }

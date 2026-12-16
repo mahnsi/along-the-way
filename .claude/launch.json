@@ -4,8 +4,27 @@
     {
       "name": "along-the-way",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 3000
+    },
+    {
+      "name": "cloudflare-local",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "-y",
+        "-p",
+        "node@24",
+        "-p",
+        "wrangler@4",
+        "wrangler",
+        "dev",
+        "--port",
+        "8787"
+      ],
+      "port": 8787
     }
   ]
 }

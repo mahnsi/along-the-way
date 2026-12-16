@@ -1,14 +1,14 @@
 // Everyday words → OpenStreetMap place types, using the community-maintained dictionary behind
 // OpenStreetMap's own map editor (npm: @openstreetmap/id-tagging-schema, ISC licence).
 // Each entry has a name ("Climbing Gym"), aliases, search terms, and the tags it stands for.
-import { createRequire } from 'node:module';
+import presets from '@openstreetmap/id-tagging-schema/dist/presets.json' with { type: 'json' };
+import enCA from '@openstreetmap/id-tagging-schema/dist/translations/en-CA.json' with { type: 'json' };
+import en from '@openstreetmap/id-tagging-schema/dist/translations/en.json' with { type: 'json' };
+import enGB from '@openstreetmap/id-tagging-schema/dist/translations/en-GB.json' with { type: 'json' };
 import { normalize } from './text.js';
 
-const require = createRequire(import.meta.url);
-const PKG = '@openstreetmap/id-tagging-schema/dist';
-const presets = require(`${PKG}/presets.json`);
 // Canadian words first (used for display), then general and British English.
-const WORDS = ['en-CA', 'en', 'en-GB'].map(l => Object.values(require(`${PKG}/translations/${l}.json`))[0].presets?.presets || {});
+const WORDS = [enCA, en, enGB].map(file => Object.values(file)[0].presets?.presets || {});
 
 // The dictionary also describes walls, pipelines, road markings... keep places you could stop at.
 const PLACE_KEYS = ['amenity', 'shop', 'leisure', 'tourism', 'healthcare', 'craft', 'office', 'historic', 'club', 'attraction'];

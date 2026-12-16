@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { interpret } from '../server/match.js';
 import { missingFixIds } from '../server/dictionary.js';
 import { typeMatch } from '../server/providers/osm.js';
+import { pickDay, viaStops } from '../server/providers/transit.js';
 import { findDish, isPrivateAddress } from '../server/menu.js';
 import { openOnArrival, googlePeriodsOpen } from '../server/hours.js';
-import { haversine, distToLine, resample, corridorRadius, encodePolyline, spreadAlong } from '../server/geo.js';
+import { haversine, distToLine, resample, corridorRadius, decodePolyline, encodePolyline, spreadAlong } from '../server/geo.js';
 import { applyFilters, validate } from '../server/search.js';
 import { score, ordered, defaultPicks, tripStops } from '../web/rank.js';
 
@@ -199,4 +200,24 @@ test('one place serving two wants is picked for both', () => {
   const stops = tripStops(lists, ['s', 's']);
   assert.equal(stops.length, 1);
   assert.deepEqual(stops[0].wants, [0, 1]);
+});
+
+test('encoded lines survive a round trip', () => {
+  const line = [[43.65, -79.4], [43.6612, -79.4234], [43.7, -79.5]];
+  assert.deepEqual(decodePolyline(encodePolyline(line)), line);
+});
+
+test('transit borrows another week only when the real day is missing', () => {
+  assert.equal(pickDay([{ days: 0, stops: 49 }, { days: 7, stops: 1794 }, { days: -7, stops: 49 }]), 7);
+  assert.equal(pickDay([{ days: 0, stops: 1500 }, { days: 7, stops: 1794 }, { days: -7, stops: 1600 }]), 0);
+  assert.equal(pickDay([{ days: 0, stops: 0 }, { days: 7, stops: 0 }, { days: -7, stops: 0 }]), 0);
+});
+
+test('transit time is the best stop plus the walk, and unknown when out of reach', () => {
+  const place = { lat: 43.65, lon: -79.4 }, far = { lat: 43.9, lon: -79.9 };
+  const stops = [{ lat: 43.651, lon: -79.4, minutes: 20 }, { lat: 43.65, lon: -79.4, minutes: 25 }];
+  const s = viaStops(place, stops, far);
+  assert.ok(s > 20 * 60 && s < 23 * 60, String(s));
+  assert.equal(viaStops(place, [{ ...far, minutes: 5 }], far), null);
+  assert.ok(viaStops(place, [], { lat: 43.651, lon: -79.4 }) < 180); // close enough to walk
 });

@@ -1,9 +1,7 @@
-// OpenStreetMap-based providers: Photon (addresses), OSRM (routes), Overpass (places).
+// OpenStreetMap-based providers: OSRM (routes), Overpass (places). Addresses are looked up in the browser: web/geocode.js.
+import { tryLast } from '#platform';
 import { fetchJSON, firstWorking, ServiceError } from '../http.js';
 import { FOOD_AMENITIES, NAME_SEARCH_KEYS, normalize } from '../match.js';
-
-const PHOTON = 'https://photon.komoot.io';
-const CANADA_BBOX = '-141.1,41.6,-52.5,83.2';
 
 const OSRM = {
   drive: ['https://routing.openstreetmap.de/routed-car', 'https://router.project-osrm.org'],
@@ -14,35 +12,7 @@ const OVERPASS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-];
-
-// ---------- Addresses ----------
-
-function photonLabel(p) {
-  const street = [p.housenumber, p.street].filter(Boolean).join(' ');
-  const parts = [p.name, street, p.city || p.county, p.state].filter(Boolean);
-  return [...new Set(parts)].join(', ');
-}
-
-export async function geocode(q, near) {
-  const params = new URLSearchParams({ q, limit: '6', lang: 'en', bbox: CANADA_BBOX });
-  if (near) {
-    params.set('lat', near.lat);
-    params.set('lon', near.lon);
-  }
-  const j = await fetchJSON(`${PHOTON}/api/?${params}`, { timeout: 10000 });
-  return j.features.map(f => ({
-    label: photonLabel(f.properties),
-    lat: f.geometry.coordinates[1],
-    lon: f.geometry.coordinates[0],
-  }));
-}
-
-export async function reverse(lat, lon) {
-  const j = await fetchJSON(`${PHOTON}/reverse?lat=${lat}&lon=${lon}&lang=en`, { timeout: 10000 });
-  const f = j.features?.[0];
-  return { label: f ? photonLabel(f.properties) : `${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon };
-}
+].sort((a, b) => tryLast.includes(new URL(a).host) - tryLast.includes(new URL(b).host));
 
 // ---------- Routes ----------
 
