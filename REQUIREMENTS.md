@@ -1,7 +1,8 @@
 # Along the Way: requirements (v1)
 
 A web app for finding stops on a trip from A to B that don't take you far out of your way:
-a restaurant that serves a particular dish, or a store that would carry a particular item.
+a place that serves a particular dish, a store that would carry a particular item, or a type of place
+(a gym, park, bank, washroom…) or a named place ("Fit4Less").
 
 See [PLAN.md](PLAN.md) for the design and build order. This file says **what** v1 must do.
 
@@ -24,14 +25,15 @@ See [PLAN.md](PLAN.md) for the design and build order. This file says **what** v
 - **FR-5 Leave at.** Defaults to "now"; the user can set a date and time instead.
 - **FR-6 Wants.** One or more things to find, each a free-text entry
   (e.g. "birria tacos", "ibuprofen", "phone charger"). At least 1, at most 5.
-- **FR-7 Filters (restaurants only).** Vegetarian, vegan, halal, gluten-free, drive-through.
+- **FR-7 Filters.** Vegetarian, vegan, halal, gluten-free (apply to places that serve food), drive-through (any place).
   Off by default. "Show closed places" toggle, off by default.
 
 ### Search and results
 
 - **FR-8 Route.** Show the route from From to To on the map, with trip time and distance in kilometres.
-- **FR-9 Understanding a want.** Each want is classed as a **dish** (restaurant search),
-  an **item** (store search by store type) or **other** (search by name/cuisine text).
+- **FR-9 Understanding a want.** Each want is classed as **food & drink** (places that serve it),
+  an **item** (store search by store type), a **place** type (gym, tailor, library, washroom…, looked up in
+  OpenStreetMap's community dictionary) or **other** (search by name or brand across all kinds of places).
 - **FR-10 Candidates.** Find matching places within a corridor around the route.
   Corridor width depends on mode and max extra time.
 - **FR-11 Real added time.** For each shown place, compute the real extra travel time:
@@ -44,9 +46,9 @@ See [PLAN.md](PLAN.md) for the design and build order. This file says **what** v
 
 ### Menus
 
-- **FR-15 Menu check.** For dish wants, the top restaurants (up to 10 per dish) that list a website
+- **FR-15 Menu check.** For food and drink wants, the top places (up to 10 per want) that list a website
   get their menu checked: the site, a linked "menu" page, and text-based PDF menus.
-- **FR-16 Menu badge.** Each restaurant shows **On menu** (with a short text snippet),
+- **FR-16 Menu badge.** Each such place shows **On menu** (with a short text snippet),
   **Checked, not found**, **Menu unknown**, or **Checking…** while in progress.
   Results appear before menu checks finish; badges fill in as they complete.
 - **FR-17 Menu cache.** Menu results are cached for 7 days per website and dish.
@@ -114,7 +116,8 @@ See [PLAN.md](PLAN.md) for the design and build order. This file says **what** v
 
 1. Toronto → Ottawa, Drive, "shawarma": a list of shawarma places with "+N min", most within 10 min.
 2. A walk across downtown Toronto with "coffee, ibuprofen": two lists, two picks, one trip summary.
-3. A dish search shows at least one **On menu** badge for a restaurant with a text menu on its site.
-4. Setting Leave at to 3 a.m. hides most restaurants as closed; "Show closed places" brings them back.
+3. A dish search shows at least one **On menu** badge for a place with a text menu on its site.
+4. Setting Leave at to 3 a.m. hides places whose hours say they're closed; "Show closed places" brings them back.
+7. "gym" finds gyms such as Fit4Less (tagged as fitness centres), and "Fit4Less" finds them by name.
 5. Share trip link opened in a new tab reproduces the trip and picks.
 6. With no Google key set, the source picker is hidden and the app works on OpenStreetMap alone.
