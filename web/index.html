@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Along the Way</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Along the Way</h1>
+    <p>Stops on your route that won't take you far out of your way.</p>
+  </header>
+
+  <main>
+    <form id="planner" class="card" autocomplete="off">
+      <div class="grid2">
+        <div class="field">
+          <label for="from">From</label>
+          <div class="ac">
+            <input id="from" type="text" placeholder="Address or place" required>
+            <ul class="ac-list" hidden></ul>
+          </div>
+          <button type="button" id="here" class="link">Use my location</button>
+        </div>
+        <div class="field">
+          <label for="to">To</label>
+          <div class="ac">
+            <input id="to" type="text" placeholder="Address or place" required>
+            <ul class="ac-list" hidden></ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="wantInput">Looking for <span class="hint">(up to 5, press Enter after each)</span></label>
+        <div class="wants">
+          <div id="chips"></div>
+          <input id="wantInput" type="text" placeholder="e.g. birria tacos, gym, ibuprofen, phone charger">
+          <button type="button" id="addWant" class="small">Add</button>
+        </div>
+      </div>
+
+      <div class="grid3">
+        <div class="field">
+          <span class="label">Travel</span>
+          <div class="seg" role="radiogroup">
+            <label><input type="radio" name="mode" value="drive" checked> Drive</label>
+            <label><input type="radio" name="mode" value="walk"> Walk</label>
+          </div>
+        </div>
+        <div class="field">
+          <label for="detour">Max extra time: <b id="detourVal">10</b> min</label>
+          <input id="detour" type="range" min="2" max="30" value="10">
+        </div>
+        <div class="field">
+          <label for="leaveMode">Leave</label>
+          <div class="row">
+            <select id="leaveMode">
+              <option value="now">Now</option>
+              <option value="later">At a time…</option>
+            </select>
+            <input id="leaveAt" type="datetime-local" hidden>
+          </div>
+        </div>
+      </div>
+
+      <details class="filters">
+        <summary>Filters <span id="filterCount"></span> <span class="hint">dietary filters apply to food and drink</span></summary>
+        <div class="checks">
+          <label><input type="checkbox" name="diet" value="vegetarian"> Vegetarian</label>
+          <label><input type="checkbox" name="diet" value="vegan"> Vegan</label>
+          <label><input type="checkbox" name="diet" value="halal"> Halal</label>
+          <label><input type="checkbox" name="diet" value="gluten_free"> Gluten-free</label>
+          <label><input type="checkbox" id="driveThrough"> Drive-through</label>
+        </div>
+      </details>
+
+      <div class="field" id="providerField" hidden>
+        <label for="provider">Place data</label>
+        <select id="provider">
+          <option value="osm">OpenStreetMap (free)</option>
+          <option value="google">Google Places</option>
+          <option value="compare">Compare both</option>
+        </select>
+      </div>
+
+      <button id="go" class="primary">Find stops</button>
+    </form>
+
+    <div id="summaryBar" class="card summary" hidden>
+      <span id="summaryText"></span>
+      <button type="button" id="edit" class="small">Edit</button>
+    </div>
+
+    <details id="progress" class="card progress" hidden></details>
+    <div id="status" role="status" aria-live="polite"></div>
+  </main>
+
+  <div id="map"></div>
+
+  <main>
+    <section id="trip" class="card" hidden></section>
+    <section id="results"></section>
+    <p class="foot">Place data © OpenStreetMap contributors. For food and drink, menus are checked on each place's
+      own website. Store stock is never confirmed, so call ahead for a specific item.</p>
+  </main>
+</body>
+</html>
