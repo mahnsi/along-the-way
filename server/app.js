@@ -7,7 +7,7 @@ import { checkMenu } from './menu.js';
 import { interpret } from './match.js';
 
 export const app = express();
-app.use(express.json({ limit: '200kb' }));
+app.use(express.json({ limit: '3mb' }));
 
 const wrap = fn => (req, res, next) => fn(req, res).catch(next);
 

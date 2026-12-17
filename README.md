@@ -25,6 +25,8 @@ Optional: copy `.env.example` to `.env` to change the port or add a Google key.
    Extra time is estimated from its "times to every stop" lookups; the chosen trip is looked up exactly.
    If an agency hasn't published that day, the same weekday a week away is used and the page says so.
 2. **Places**: one Overpass query finds matching places in a corridor around the route.
+   The visitor's browser sends it to the main OpenStreetMap place server (`web/places.js`), because that server
+   refuses Cloudflare. If there's no answer within 4 seconds, the app's server also tries, and the first answer wins.
    Its width depends on travel mode and max extra time.
    Place types ("gym", "tailor", "climbing wall") are looked up in OpenStreetMap's community dictionary
    (`@openstreetmap/id-tagging-schema`); `npm update` brings in new entries.
@@ -48,7 +50,7 @@ npm run deploy
 ```
 
 On Cloudflare, found menus are cached in each data centre instead of `server/.cache/`, and each visitor
-can start 15 searches a minute so the free map services aren't overloaded.
+can start about 15 searches a minute so the free map services aren't overloaded.
 
 ## Google Places (optional)
 

@@ -1,6 +1,7 @@
 import { ordered, defaultPicks, tripStops } from './rank.js';
 import { encodeState, decodeState } from './share.js';
 import { geocode, reverse } from './geocode.js';
+import { findElements } from './places.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -204,7 +205,7 @@ const STEPS = [
 // [seconds into the step, message] — reassurance during slow steps
 const HINTS = {
   route: [[8, 'The routing server is slow right now…']],
-  places: [[12, 'Free map servers can take up to a minute, longer on long trips.'], [45, 'Still working. If the servers are too busy, this will stop and say so.']],
+  places: [[12, 'Free map servers can be slow, especially for long trips.'], [45, 'Still working. If the servers are too busy, this will stop and say so.']],
   detours: [[10, 'Still working…']],
   menus: [[20, 'Some websites are slow. You can already use the results below.']],
 };
@@ -305,8 +306,8 @@ function readForm() {
   };
 }
 
-async function streamSearch(body, onProgress) {
-  const r = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function streamSearch(body, onProgress = () => {}, signal) {
+  const r = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
   if (!r.ok || !r.body) throw new Error(`Search failed (${r.status})`);
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';
@@ -325,6 +326,22 @@ async function streamSearch(body, onProgress) {
     }
     if (done) throw new Error('The search stopped unexpectedly. Please try again.');
   }
+}
+
+/** One search. For OpenStreetMap, the browser fetches the places between two requests to our server. */
+async function runSearch(body, onProgress) {
+  if (body.provider !== 'osm') return streamSearch(body, onProgress);
+  const { query, leaveAt } = await streamSearch({ ...body, step: 'query' }, onProgress);
+  const rest = { ...body, leaveAt }; // "now" must mean the same moment throughout
+  const elements = await findElements(
+    query,
+    async signal => (await streamSearch({ ...rest, step: 'places' }, undefined, signal)).elements,
+    note => onProgress({ step: 'places', state: 'note', note }),
+  );
+  // The server repeats the route step; it's already shown as done.
+  return streamSearch({ ...rest, elements }, ev => {
+    if (ev.step !== 'route' && !(ev.step === 'places' && ev.state === 'active')) onProgress(ev);
+  });
 }
 
 $('#planner').addEventListener('submit', async e => {
@@ -363,7 +380,7 @@ async function search(restore = null) {
     $('#results').innerHTML = '';
 
     const settled = await Promise.allSettled(
-      providers.map(p => streamSearch({ ...body, provider: p }, ev => stepUpdate(p, ev.step, ev))),
+      providers.map(p => runSearch({ ...body, provider: p }, ev => stepUpdate(p, ev.step, ev))),
     );
     const errors = [];
     settled.forEach((s, i) => {

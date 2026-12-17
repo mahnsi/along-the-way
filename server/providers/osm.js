@@ -137,9 +137,9 @@ function whyMatched(t, w) {
 
 /**
  * One Overpass query for all wants: first select places in the corridor with cheap key filters,
- * then narrow those sets. Returns places per want.
+ * then narrow those sets.
  */
-export async function findPlaces({ wants, coarseLine, radius, box, onNote = () => {} }) {
+export function placeQuery({ wants, coarseLine, radius, box }) {
   const lineStr = coarseLine.map(p => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(',');
   const around = `(around:${radius},${lineStr})`;
   const reSafe = s => s.replace(/["\\]/g, '');
@@ -179,8 +179,11 @@ export async function findPlaces({ wants, coarseLine, radius, box, onNote = () =
   }
 
   const bboxStr = box.map(v => v.toFixed(4)).join(',');
-  const query = `[out:json][timeout:60][bbox:${bboxStr}];${sets.join('')}(${[...new Set(keep)].join('')});out center tags 800;`;
+  return `[out:json][timeout:60][bbox:${bboxStr}];${sets.join('')}(${[...new Set(keep)].join('')});out center tags 800;`;
+}
 
+/** Run a place query from here. The page normally does this itself (web/places.js); this is the backup. */
+export async function fetchElements(query, onNote = () => {}) {
   const cached = placeCache.get(query);
   if (cached && Date.now() - cached.at < PLACE_CACHE_MS) onNote('Reusing places found a few minutes ago.');
   const fetchOnce = () =>
@@ -191,7 +194,8 @@ export async function findPlaces({ wants, coarseLine, radius, box, onNote = () =
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         timeout: 70000,
       });
-      if (!Array.isArray(j.elements)) throw new ServiceError('Place search returned no data.');
+      // Overloaded servers can answer with no places and an error in a remark.
+      if (!Array.isArray(j.elements) || (!j.elements.length && /error/i.test(j.remark || ''))) throw new ServiceError('Place search returned no data.');
       return j.elements;
     }, busyNote('Place-search', onNote));
 
@@ -215,6 +219,11 @@ export async function findPlaces({ wants, coarseLine, radius, box, onNote = () =
     if (placeCache.size > 100) placeCache.delete(placeCache.keys().next().value);
   }
 
+  return elements;
+}
+
+/** Sort raw Overpass results into places per want. */
+export function matchPlaces(elements, wants) {
   const seen = new Set();
   const places = [];
   for (const el of elements) {

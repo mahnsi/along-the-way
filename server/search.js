@@ -63,12 +63,24 @@ export function applyFilters(places, filters, kind) {
 const km = m => `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} km`;
 const dur = s => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`);
 
+/** Places the page already fetched from OpenStreetMap, if it sent any. */
+function givenElements(body) {
+  if (!Array.isArray(body.elements)) return null;
+  return body.elements.slice(0, 800).filter(e => e && typeof e === 'object' && (!e.tags || Object.values(e.tags).every(v => typeof v === 'string')));
+}
+
 /**
+ * The page searches in parts, so that the visitor's browser can ask OpenStreetMap for places itself
+ * (the main place server refuses connections from Cloudflare):
+ *   step 'query'  → {query, leaveAt}: what to ask for
+ *   step 'places' → {elements}: ask from here instead, when the browser gets no answer
+ *   `elements`    → the rest of the search, with places already found
+ * With none of these, it does the whole search.
+ *
  * Progress events: {step: 'route'|'places'|'detours', state: 'active'|'note'|'done', message?, note?, detail?}
  */
 export async function runSearch(body, progress = () => {}) {
   const q = validate(body);
-  const provider = q.provider === 'google' ? google : osm;
   const step = (id, state, extra = {}) => progress({ step: id, state, ...extra });
   const noteFor = id => note => step(id, 'note', { note });
 
@@ -86,7 +98,16 @@ export async function runSearch(body, progress = () => {}) {
   step('places', 'active', {
     message: `Finding ${q.wants.map(w => `"${w}"`).join(', ')} within ${km(radius)} of the route`,
   });
-  const perWant = await provider.findPlaces({ wants, coarseLine: coarse, line: sampled, radius, box, onNote: noteFor('places') });
+  let perWant;
+  if (q.provider === 'google') {
+    perWant = await google.findPlaces({ wants, line: sampled });
+  } else {
+    const query = osm.placeQuery({ wants, coarseLine: coarse, radius, box });
+    if (body.step === 'query') return { query, leaveAt: q.leaveAt.toISOString() };
+    const elements = givenElements(body) || (await osm.fetchElements(query, noteFor('places')));
+    if (body.step === 'places') return { elements };
+    perWant = osm.matchPlaces(elements, wants);
+  }
 
   // Closest candidates per want (straight-line distance to the route), then one shared detour table.
   const limit = q.provider === 'google' ? radius * 2 : radius * 1.2;
