@@ -1,18 +1,15 @@
 // Checks whether a dish appears on a restaurant's own website menu.
 // Only reads public http(s) sites; refuses private/local network addresses.
-import dns from 'node:dns/promises';
 import net from 'node:net';
-import fs from 'node:fs';
-import path from 'node:path';
 import * as cheerio from 'cheerio';
 import { extractText, getDocumentProxy } from 'unpdf';
+import { addressesOf, menuCache } from '#platform';
 import { USER_AGENT } from './http.js';
 import { normalize } from './match.js';
 
 const MAX_BYTES = 4_000_000;
 const TIMEOUT_MS = 8000;
 const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
-const CACHE_FILE = path.join(import.meta.dirname, '.cache', 'menu.json');
 
 // ---------- Safe fetching ----------
 
@@ -37,8 +34,9 @@ async function assertPublicUrl(url) {
   const u = new URL(url);
   if (!/^https?:$/.test(u.protocol)) throw new Error('not http(s)');
   if (u.port && !['80', '443'].includes(u.port)) throw new Error('unusual port');
-  const addrs = net.isIP(u.hostname) ? [{ address: u.hostname }] : await dns.lookup(u.hostname, { all: true });
-  if (!addrs.length || addrs.some(a => isPrivateAddress(a.address))) throw new Error('private address');
+  const host = u.hostname.replace(/^\[|\]$/g, ''); // IPv6 comes in brackets
+  const addrs = net.isIP(host) ? [host] : await addressesOf(host);
+  if (!addrs.length || addrs.some(a => isPrivateAddress(a))) throw new Error('private address');
   return u;
 }
 
@@ -127,21 +125,6 @@ export function findDish(text, dishWords) {
 
 const looksLikeMenu = text => (text.match(/\$?\b\d{1,3}[.,]\d{2}\b/g) || []).length >= 5 || /\bmenu\b/i.test(text);
 
-// ---------- Cache ----------
-
-let cache = new Map();
-try {
-  cache = new Map(Object.entries(JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'))));
-} catch {}
-let saveTimer = null;
-function saveCache() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
-    fs.writeFileSync(CACHE_FILE, JSON.stringify(Object.fromEntries(cache)));
-  }, 1000);
-}
-
 // ---------- Main ----------
 
 /**
@@ -149,8 +132,8 @@ function saveCache() {
  */
 export async function checkMenu(website, dishWords) {
   const key = `${website}|${dishWords.join(' ')}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.result;
+  const hit = await menuCache.get(key, CACHE_TTL_MS);
+  if (hit) return hit;
 
   let result;
   try {
@@ -159,8 +142,7 @@ export async function checkMenu(website, dishWords) {
     result = { status: 'unknown', reason: "Couldn't read the website" };
     console.warn('[menu]', website, e.message);
   }
-  cache.set(key, { at: Date.now(), result });
-  saveCache();
+  await menuCache.set(key, result, CACHE_TTL_MS);
   return result;
 }
 

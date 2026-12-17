@@ -2,13 +2,21 @@
   "name": "along-the-way",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Find stops on your route that don't take you far out of your way.",
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env server/index.js",
     "dev": "node --watch --env-file-if-exists=.env server/index.js",
     "learn": "node scripts/learn-dishes.js && node scripts/learn-cuisines.js",
+    "deploy": "npx -y -p node@24 -p wrangler@4 wrangler deploy",
     "test": "node --test test/*.test.js"
+  },
+  "imports": {
+    "#platform": {
+      "workerd": "./worker/platform.js",
+      "default": "./server/platform.js"
+    }
   },
   "engines": {
     "node": ">=22"

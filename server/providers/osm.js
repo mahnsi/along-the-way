@@ -1,9 +1,7 @@
-// OpenStreetMap-based providers: Photon (addresses), OSRM (routes), Overpass (places).
+// OpenStreetMap-based providers: OSRM (routes), Overpass (places). Addresses are looked up in the browser: web/geocode.js.
+import { tryLast } from '#platform';
 import { fetchJSON, firstWorking, ServiceError } from '../http.js';
 import { FOOD_AMENITIES, NAME_SEARCH_KEYS, normalize } from '../match.js';
-
-const PHOTON = 'https://photon.komoot.io';
-const CANADA_BBOX = '-141.1,41.6,-52.5,83.2';
 
 const OSRM = {
   drive: ['https://routing.openstreetmap.de/routed-car', 'https://router.project-osrm.org'],
@@ -14,35 +12,7 @@ const OVERPASS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-];
-
-// ---------- Addresses ----------
-
-function photonLabel(p) {
-  const street = [p.housenumber, p.street].filter(Boolean).join(' ');
-  const parts = [p.name, street, p.city || p.county, p.state].filter(Boolean);
-  return [...new Set(parts)].join(', ');
-}
-
-export async function geocode(q, near) {
-  const params = new URLSearchParams({ q, limit: '6', lang: 'en', bbox: CANADA_BBOX });
-  if (near) {
-    params.set('lat', near.lat);
-    params.set('lon', near.lon);
-  }
-  const j = await fetchJSON(`${PHOTON}/api/?${params}`, { timeout: 10000 });
-  return j.features.map(f => ({
-    label: photonLabel(f.properties),
-    lat: f.geometry.coordinates[1],
-    lon: f.geometry.coordinates[0],
-  }));
-}
-
-export async function reverse(lat, lon) {
-  const j = await fetchJSON(`${PHOTON}/reverse?lat=${lat}&lon=${lon}&lang=en`, { timeout: 10000 });
-  const f = j.features?.[0];
-  return { label: f ? photonLabel(f.properties) : `${lat.toFixed(5)}, ${lon.toFixed(5)}`, lat, lon };
-}
+].sort((a, b) => tryLast.includes(new URL(a).host) - tryLast.includes(new URL(b).host));
 
 // ---------- Routes ----------
 
@@ -167,9 +137,9 @@ function whyMatched(t, w) {
 
 /**
  * One Overpass query for all wants: first select places in the corridor with cheap key filters,
- * then narrow those sets. Returns places per want.
+ * then narrow those sets.
  */
-export async function findPlaces({ wants, coarseLine, radius, box, onNote = () => {} }) {
+export function placeQuery({ wants, coarseLine, radius, box }) {
   const lineStr = coarseLine.map(p => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(',');
   const around = `(around:${radius},${lineStr})`;
   const reSafe = s => s.replace(/["\\]/g, '');
@@ -209,8 +179,11 @@ export async function findPlaces({ wants, coarseLine, radius, box, onNote = () =
   }
 
   const bboxStr = box.map(v => v.toFixed(4)).join(',');
-  const query = `[out:json][timeout:60][bbox:${bboxStr}];${sets.join('')}(${[...new Set(keep)].join('')});out center tags 800;`;
+  return `[out:json][timeout:60][bbox:${bboxStr}];${sets.join('')}(${[...new Set(keep)].join('')});out center tags 800;`;
+}
 
+/** Run a place query from here. The page normally does this itself (web/places.js); this is the backup. */
+export async function fetchElements(query, onNote = () => {}) {
   const cached = placeCache.get(query);
   if (cached && Date.now() - cached.at < PLACE_CACHE_MS) onNote('Reusing places found a few minutes ago.');
   const fetchOnce = () =>
@@ -221,7 +194,8 @@ export async function findPlaces({ wants, coarseLine, radius, box, onNote = () =
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         timeout: 70000,
       });
-      if (!Array.isArray(j.elements)) throw new ServiceError('Place search returned no data.');
+      // Overloaded servers can answer with no places and an error in a remark.
+      if (!Array.isArray(j.elements) || (!j.elements.length && /error/i.test(j.remark || ''))) throw new ServiceError('Place search returned no data.');
       return j.elements;
     }, busyNote('Place-search', onNote));
 
@@ -245,6 +219,11 @@ export async function findPlaces({ wants, coarseLine, radius, box, onNote = () =
     if (placeCache.size > 100) placeCache.delete(placeCache.keys().next().value);
   }
 
+  return elements;
+}
+
+/** Sort raw Overpass results into places per want. */
+export function matchPlaces(elements, wants) {
   const seen = new Set();
   const places = [];
   for (const el of elements) {

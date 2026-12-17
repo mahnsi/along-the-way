@@ -3,19 +3,17 @@
 //     places called "Pho ..." are nearly all tagged vietnamese.
 //  2. Wikidata's dish list (data/dishes.tsv), for dishes too rare in names: jollof rice → Nigerian.
 // Both files ship with the app, so nothing is looked up during a search. `npm run learn` refreshes them.
-import fs from 'node:fs';
-import path from 'node:path';
+import { cuisinesText, dishesText } from '#platform';
 import { normalize } from './text.js';
 
-const readData = file => fs.readFileSync(path.join(import.meta.dirname, 'data', file), 'utf8')
-  .split('\n').filter(l => l && !l.startsWith('#')).map(l => l.split('\t'));
+const rowsOf = text => text.split('\n').filter(l => l && !l.startsWith('#')).map(l => l.split('\t'));
 
 const stem = w => (w.length > 3 ? w.replace(/ies$/, 'y').replace(/([^s])s$/, '$1') : w);
 export const stems = text => normalize(text).split(' ').filter(Boolean).map(stem).join(' ');
 const contains = (text, phrase) => ` ${text} `.includes(` ${phrase} `);
 
 // ---- what restaurants tell us ----
-const ROWS = readData('cuisines.tsv').map(([name, cuisine = '']) => {
+const ROWS = rowsOf(cuisinesText).map(([name, cuisine = '']) => {
   const cuisines = [...new Set(cuisine.toLowerCase().split(/[;,]/).map(c => c.trim().replace(/ /g, '_')).filter(c => /^[a-z_&'-]+$/.test(c)))];
   return { name: stems(name), cuisines };
 });
@@ -78,7 +76,7 @@ function cuisinesFromWord(word) {
 // ---- what Wikidata tells us ----
 const squash = text => stems(text).replace(/ /g, ''); // "xiao long bao" = "xiaolongbao"
 const DISHES = new Map();
-for (const [name, words = ''] of readData('dishes.tsv')) {
+for (const [name, words = ''] of rowsOf(dishesText)) {
   DISHES.set(squash(name), [...(DISHES.get(squash(name)) || []), ...words.split(';')]);
 }
 

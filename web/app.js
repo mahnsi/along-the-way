@@ -1,5 +1,7 @@
 import { ordered, defaultPicks, tripStops } from './rank.js';
 import { encodeState, decodeState } from './share.js';
+import { geocode, reverse } from './geocode.js';
+import { findElements } from './places.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -82,11 +84,8 @@ function setupAutocomplete(input, key) {
       ctrl?.abort();
       ctrl = new AbortController();
       const near = state.here || state.from;
-      const params = new URLSearchParams({ q });
-      if (near) { params.set('lat', near.lat); params.set('lon', near.lon); }
       try {
-        items = await fetch(`/api/geocode?${params}`, { signal: ctrl.signal }).then(r => r.json());
-        if (!Array.isArray(items)) items = [];
+        items = await geocode(q, near, ctrl.signal);
         active = -1;
         render();
       } catch {}
@@ -112,9 +111,7 @@ async function resolvePlace(key, input) {
   const q = input.value.trim();
   if (!q) throw new Error(`Enter a ${key === 'from' ? 'start' : 'destination'}.`);
   const near = state.here || state.from;
-  const params = new URLSearchParams({ q });
-  if (near) { params.set('lat', near.lat); params.set('lon', near.lon); }
-  const list = await api(`/api/geocode?${params}`);
+  const list = await geocode(q, near);
   if (!list.length) throw new Error(`Couldn't find "${q}".`);
   state[key] = list[0];
   input.value = list[0].label;
@@ -178,7 +175,7 @@ $('#here').onclick = () => {
       const { latitude: lat, longitude: lon } = pos.coords;
       state.here = { lat, lon };
       try {
-        const place = await api(`/api/reverse?lat=${lat}&lon=${lon}`);
+        const place = await reverse(lat, lon);
         state.from = { ...place, lat, lon };
         $('#from').value = place.label || 'My location';
       } catch {
@@ -208,7 +205,7 @@ const STEPS = [
 // [seconds into the step, message] — reassurance during slow steps
 const HINTS = {
   route: [[8, 'The routing server is slow right now…']],
-  places: [[12, 'Free map servers can take up to a minute, longer on long trips.'], [45, 'Still working. If the servers are too busy, this will stop and say so.']],
+  places: [[12, 'Free map servers can be slow, especially for long trips.'], [45, 'Still working. If the servers are too busy, this will stop and say so.']],
   detours: [[10, 'Still working…']],
   menus: [[20, 'Some websites are slow. You can already use the results below.']],
 };
@@ -309,8 +306,8 @@ function readForm() {
   };
 }
 
-async function streamSearch(body, onProgress) {
-  const r = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function streamSearch(body, onProgress = () => {}, signal) {
+  const r = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
   if (!r.ok || !r.body) throw new Error(`Search failed (${r.status})`);
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';
@@ -329,6 +326,22 @@ async function streamSearch(body, onProgress) {
     }
     if (done) throw new Error('The search stopped unexpectedly. Please try again.');
   }
+}
+
+/** One search. For OpenStreetMap, the browser fetches the places between two requests to our server. */
+async function runSearch(body, onProgress) {
+  if (body.provider !== 'osm') return streamSearch(body, onProgress);
+  const { query, leaveAt } = await streamSearch({ ...body, step: 'query' }, onProgress);
+  const rest = { ...body, leaveAt }; // "now" must mean the same moment throughout
+  const elements = await findElements(
+    query,
+    async signal => (await streamSearch({ ...rest, step: 'places' }, undefined, signal)).elements,
+    note => onProgress({ step: 'places', state: 'note', note }),
+  );
+  // The server repeats the route step; it's already shown as done.
+  return streamSearch({ ...rest, elements }, ev => {
+    if (ev.step !== 'route' && !(ev.step === 'places' && ev.state === 'active')) onProgress(ev);
+  });
 }
 
 $('#planner').addEventListener('submit', async e => {
@@ -367,7 +380,7 @@ async function search(restore = null) {
     $('#results').innerHTML = '';
 
     const settled = await Promise.allSettled(
-      providers.map(p => streamSearch({ ...body, provider: p }, ev => stepUpdate(p, ev.step, ev))),
+      providers.map(p => runSearch({ ...body, provider: p }, ev => stepUpdate(p, ev.step, ev))),
     );
     const errors = [];
     settled.forEach((s, i) => {
@@ -389,7 +402,7 @@ async function search(restore = null) {
     showSummaryBar(from, to, form);
     drawRoute();
     const r = state.results[state.active];
-    setStatus(`Trip: ${fmtDur(r.route.duration)}, ${fmtKm(r.route.distance)} without stops.${errors.length ? ' ' + errors.join(' ') : ''}`);
+    setStatus(`Trip: ${fmtDur(r.route.duration)}, ${fmtKm(r.route.distance)} without stops.${timetableNote(r.timetableDays)}${errors.length ? ' ' + errors.join(' ') : ''}`);
     refresh();
     for (const p of Object.keys(state.results)) checkMenus(p);
   } catch (err) {
@@ -404,11 +417,33 @@ const label = p => (p === 'google' ? 'Google' : 'OpenStreetMap');
 
 function showSummaryBar(from, to, form) {
   const leave = form.leaveAt ? `leave ${new Date(form.leaveAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : 'leave now';
-  $('#summaryText').textContent = `${short(from.label)} → ${short(to.label)} · ${form.mode === 'walk' ? 'Walk' : 'Drive'} · up to +${form.maxDetourMin} min · ${leave}`;
+  $('#summaryText').textContent = `${short(from.label)} → ${short(to.label)} · ${MODE_LABEL[form.mode]} · up to +${form.maxDetourMin} min · ${leave}`;
   $('#planner').hidden = true;
   $('#summaryBar').hidden = false;
 }
+const MODE_LABEL = { drive: 'Drive', walk: 'Walk', transit: 'Transit' };
 const short = s => String(s || '').split(',')[0];
+
+// ---------- transit ----------
+const timetableNote = days => (days ? ` Some transit schedules for that day aren't published, so times come from the same weekday ${days > 0 ? 'a week later' : 'a week earlier'}. Check before you go.` : '');
+
+const VEHICLE = { BUS: 'bus', COACH: 'bus', TRAM: 'streetcar/LRT', SUBWAY: 'subway', FERRY: 'ferry' };
+function legHtml(l) {
+  const mins = fmtMin((Date.parse(l.arrive) - Date.parse(l.depart)) / 1000);
+  if (l.mode === 'WALK') return `<li>Walk ${mins}</li>`;
+  return `<li><b>${esc(l.line)}</b> ${VEHICLE[l.mode] || 'train'} at ${fmtTime(l.depart)} from ${esc(l.from)} to ${esc(l.to)} (${mins})</li>`;
+}
+
+/** Step-by-step directions for a transit trip, one part per stop. */
+function transitHtml(trip, q, stops) {
+  const points = [{ ...q.from, name: q.fromLabel }, ...stops.map(s => s.place), { ...q.to, name: q.toLabel }];
+  return trip.parts.map((part, i) => {
+    const a = points[i], b = points[i + 1];
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}&travelmode=transit`;
+    return `<div class="part"><h3>To ${esc(short(b.name))} <span class="meta">arrive ${fmtTime(part.arrive)} · <a href="${esc(url)}" target="_blank" rel="noopener">Google Maps</a></span></h3>
+      <ul>${part.legs.map(legHtml).join('')}</ul></div>`;
+  }).join('') + `<p class="note">Time spent at each stop isn't included.${timetableNote(trip.days)} Transit data: <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a>.</p>`;
+}
 
 // ---------- menu checks ----------
 async function checkMenus(provider) {
@@ -502,7 +537,7 @@ function drawPins(ls) {
     list.forEach((p, i) => {
       const picked = picks[wi] === p.id;
       L.marker([p.lat, p.lon], { icon: pinIcon(i + 1, picked ? 'picked' : '', COLORS[wi]), zIndexOffset: picked ? 1000 : 0 })
-        .bindTooltip(`${esc(p.name)} · +${fmtMin(p.detourSec)}`)
+        .bindTooltip(`${esc(p.name)} · ${about(p.detourSec)}+${fmtMin(p.detourSec)}`)
         .on('click', () => pick(wi, p.id))
         .addTo(pinLayer);
     });
@@ -526,15 +561,18 @@ function openBadge(p) {
 }
 const DIET_LABEL = { vegetarian: 'Vegetarian', vegan: 'Vegan', halal: 'Halal', gluten_free: 'Gluten-free' };
 
+/** Transit times in the list are estimates; the chosen trip is looked up exactly. */
+const about = secs => (state.query.mode === 'transit' && !(secs < 60) ? '~' : '');
+
 function placeHtml(p, i, wi, picked) {
   const min = p.detourSec / 60;
   const detCls = min <= 5 ? '' : min <= 12 ? 'mid' : 'far';
   const kind = [p.category, p.cuisine].filter(Boolean).join(' · ');
   const diets = Object.entries(p.diet || {}).filter(([, v]) => v === true).map(([k]) => `<span class="badge">${DIET_LABEL[k]}</span>`).join('');
   return `<div class="place ${picked ? 'picked' : ''}" style="--pick:${COLORS[wi]}" data-w="${wi}" data-id="${esc(p.id)}">
-    <div class="head"><span class="name">${i + 1}. ${esc(p.name)}</span><span class="det ${detCls}">+${fmtMin(p.detourSec)}</span></div>
+    <div class="head"><span class="name">${i + 1}. ${esc(p.name)}</span><span class="det ${detCls}">${about(p.detourSec)}+${fmtMin(p.detourSec)}</span></div>
     <div class="meta">${esc(kind)}${p.address ? ' · ' + esc(p.address) : ''}</div>
-    <div class="meta">${fmtDur(p.reachSec)} into the trip · arrive ${fmtTime(p.arrival)}${p.hoursText ? ` · <span title="${esc(p.hoursText)}">hours</span>` : ''}</div>
+    <div class="meta">${fmtDur(p.reachSec)} into the trip · arrive ${about()}${fmtTime(p.arrival)}${p.hoursText ? ` · <span title="${esc(p.hoursText)}">hours</span>` : ''}</div>
     <div class="badges">${picked ? '<span class="badge pick">Your stop</span>' : ''}${menuBadge(p.menu)}${openBadge(p)}${diets}${p.driveThrough ? '<span class="badge">Drive-through</span>' : ''}</div>
     ${p.menu?.status === 'on' && p.menu.snippet ? `<div class="snippet">“…${esc(p.menu.snippet)}…”</div>` : ''}
     <div class="meta">${esc(p.why?.text || '')}${p.why?.warn ? ` · <b style="color:var(--warn)">${esc(p.why.warn)}</b>` : ''}</div>
@@ -624,7 +662,7 @@ async function buildTrip(ls) {
   }
   let trip;
   try {
-    trip = await api('/api/trip', { from: q.from, to: q.to, mode: q.mode, stops: stops.map(s => ({ lat: s.place.lat, lon: s.place.lon })) });
+    trip = await api('/api/trip', { from: q.from, to: q.to, mode: q.mode, leaveAt: res.leaveAt, stops: stops.map(s => ({ lat: s.place.lat, lon: s.place.lon })) });
   } catch (e) {
     if (seq === state.tripSeq) setStatus(e.message, 'err');
     return;
@@ -635,15 +673,17 @@ async function buildTrip(ls) {
   tripLine = L.polyline(trip.coords, { color: '#e0662b', weight: 4, dashArray: '7 7' }).addTo(map);
 
   const added = Math.max(0, trip.duration - res.route.duration);
+  const transit = q.mode === 'transit';
   const travelmode = q.mode === 'walk' ? 'walking' : 'driving';
   const gmaps = `https://www.google.com/maps/dir/?api=1&origin=${q.from.lat},${q.from.lon}&destination=${q.to.lat},${q.to.lon}` +
     `&waypoints=${encodeURIComponent(stops.slice(0, 9).map(s => `${s.place.lat},${s.place.lon}`).join('|'))}&travelmode=${travelmode}`;
   $('#trip').innerHTML = `<h2>Your trip</h2>
     <p class="total"><b>${fmtDur(trip.duration)}</b> with stops (<b>+${fmtMin(added)}</b>) · ${fmtKm(trip.distance)}</p>
-    <ol>${stops.map(s => `<li>${s.wants.map(wi => `<span class="dot" style="background:${COLORS[wi]}"></span>`).join(' ')}
-      <b>${esc(s.place.name)}</b>: ${s.wants.map(wi => esc(res.wants[wi].want)).join(' + ')} · arrive ${fmtTime(s.place.arrival)}</li>`).join('')}</ol>
+    <ol>${stops.map((s, i) => `<li>${s.wants.map(wi => `<span class="dot" style="background:${COLORS[wi]}"></span>`).join(' ')}
+      <b>${esc(s.place.name)}</b>: ${s.wants.map(wi => esc(res.wants[wi].want)).join(' + ')} · arrive ${fmtTime(transit ? trip.parts[i].arrive : s.place.arrival)}</li>`).join('')}</ol>
+    ${transit ? transitHtml(trip, q, stops) : ''}
     <div class="actions">
-      <a class="go" href="${esc(gmaps)}" target="_blank" rel="noopener">Open in Google Maps</a>
+      ${transit ? '' : `<a class="go" href="${esc(gmaps)}" target="_blank" rel="noopener">Open in Google Maps</a>`}
       <button type="button" id="share">Share trip</button>
       <span class="copied" id="copied"></span>
     </div>`;

@@ -97,6 +97,8 @@ export function bbox(line, padMetres = 0) {
  */
 export function corridorRadius(mode, maxDetourMin) {
   if (mode === 'walk') return Math.round(Math.min(1500, Math.max(150, maxDetourMin * 40)));
+  // By transit you walk from a stop, but another line may pass closer.
+  if (mode === 'transit') return Math.round(Math.min(3000, Math.max(500, maxDetourMin * 100)));
   return Math.round(Math.min(8000, Math.max(800, maxDetourMin * 400)));
 }
 
@@ -119,6 +121,27 @@ export function encodePolyline(points) {
     out += enc(iLat - pLat) + enc(iLon - pLon);
     pLat = iLat;
     pLon = iLon;
+  }
+  return out;
+}
+
+/** The reverse: an encoded polyline back to points [lat, lon]. */
+export function decodePolyline(text, precision = 5) {
+  const out = [];
+  let i = 0, lat = 0, lon = 0;
+  const next = () => {
+    let value = 0, shift = 0, b;
+    do {
+      b = text.charCodeAt(i++) - 63;
+      value |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20);
+    return value & 1 ? ~(value >> 1) : value >> 1;
+  };
+  while (i < text.length) {
+    lat += next();
+    lon += next();
+    out.push([lat / 10 ** precision, lon / 10 ** precision]);
   }
   return out;
 }

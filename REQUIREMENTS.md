@@ -20,7 +20,7 @@ See [PLAN.md](PLAN.md) for the design and build order. This file says **what** v
   biased to Canada and to the user's location when known.
 - **FR-2 Use my location.** A button fills **From** with the device's current location
   (browser location permission), shown as a readable address.
-- **FR-3 Travel mode.** Drive or Walk. Route, detours and search area follow the mode.
+- **FR-3 Travel mode.** Drive, Walk or Transit. Route, detours and search area follow the mode.
 - **FR-4 Max extra time.** A slider, 2–30 minutes (default 10).
 - **FR-5 Leave at.** Defaults to "now"; the user can set a date and time instead.
 - **FR-6 Wants.** One or more things to find, each a free-text entry

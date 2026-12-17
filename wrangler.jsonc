@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/wrangler@4/config-schema.json",
+  "name": "along-the-way",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [{ "pattern": "map.mahnsi.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./web", "run_worker_first": ["/api/*"] },
+  "rules": [{ "type": "Text", "globs": ["**/*.tsv"], "fallthrough": true }],
+  // Per visitor (a search is 2 or 3 requests), so one person can't overload the free map services for everyone.
+  "ratelimits": [{ "name": "SEARCH_LIMIT", "namespace_id": "1001", "simple": { "limit": 45, "period": 60 } }],
+  "observability": { "enabled": true }
+}
