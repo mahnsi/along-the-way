@@ -17,7 +17,7 @@
 
   <main>
     <form id="planner" class="card" autocomplete="off">
-      <div class="grid2">
+      <div class="grid2 ends">
         <div class="field">
           <label for="from">From</label>
           <div class="ac">
@@ -26,6 +26,7 @@
           </div>
           <button type="button" id="here" class="link">Use my location</button>
         </div>
+        <button type="button" id="swap" class="swap" title="Swap From and To" aria-label="Swap From and To">⇄</button>
         <div class="field">
           <label for="to">To</label>
           <div class="ac">
@@ -94,7 +95,10 @@
 
     <div id="summaryBar" class="card summary" hidden>
       <span id="summaryText"></span>
-      <button type="button" id="edit" class="small">Edit</button>
+      <span class="actions">
+        <button type="button" id="edit" class="small">Edit</button>
+        <button type="button" id="newSearch" class="small">New search</button>
+      </span>
     </div>
 
     <details id="progress" class="card progress" hidden></details>

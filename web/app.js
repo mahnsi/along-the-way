@@ -23,6 +23,7 @@ const state = {
   sort: 'smart',
   showClosed: false,
   tripSeq: 0,
+  searchSeq: 0,         // bumped by each search and by New search; older searches stop updating the page
 };
 
 // ---------- formatting ----------
@@ -190,9 +191,42 @@ $('#here').onclick = () => {
   );
 };
 
+$('#swap').onclick = () => {
+  [state.from, state.to] = [state.to, state.from];
+  [$('#from').value, $('#to').value] = [$('#to').value, $('#from').value];
+};
+
 $('#edit').onclick = () => {
   $('#planner').hidden = false;
   $('#summaryBar').hidden = true;
+};
+
+/** Start over: empty form with default settings, no results. A search still running is dropped. */
+$('#newSearch').onclick = () => {
+  state.searchSeq++;
+  state.tripSeq++;
+  Object.assign(state, { from: null, to: null, wants: [], query: null, results: {}, picks: {}, manual: {}, sort: 'smart', showClosed: false });
+  $('#go').disabled = false;
+  $('#planner').reset(); // travel mode, extra time, leave time, filters and place data back to their defaults
+  $('#detourVal').textContent = $('#detour').value;
+  $('#leaveAt').hidden = true;
+  $('#leaveAt').value = '';
+  $('.filters').open = false;
+  updateFilterCount();
+  renderChips();
+
+  clearInterval(progress.timer);
+  progress.runs = {};
+  $('#progress').hidden = true;
+  clearMap();
+  $('#trip').hidden = true;
+  $('#results').innerHTML = '';
+  setStatus('');
+  history.replaceState(null, '', location.pathname); // drop a shared-trip link from the address bar
+
+  $('#summaryBar').hidden = true;
+  $('#planner').hidden = false;
+  $('#from').focus();
 };
 
 // ---------- progress panel ----------
@@ -359,6 +393,8 @@ $('#planner').addEventListener('submit', async e => {
 });
 
 async function search(restore = null) {
+  const seq = ++state.searchSeq;
+  const current = () => seq === state.searchSeq;
   $('#go').disabled = true;
   const form = readForm();
   const providers = form.provider === 'compare' ? ['osm', 'google'] : [form.provider];
@@ -388,8 +424,9 @@ async function search(restore = null) {
     $('#results').innerHTML = '';
 
     const settled = await Promise.allSettled(
-      providers.map(p => runSearch({ ...body, provider: p }, ev => stepUpdate(p, ev.step, ev))),
+      providers.map(p => runSearch({ ...body, provider: p }, ev => current() && stepUpdate(p, ev.step, ev))),
     );
+    if (!current()) return;
     const errors = [];
     settled.forEach((s, i) => {
       if (s.status === 'fulfilled') state.results[providers[i]] = s.value;
@@ -412,12 +449,13 @@ async function search(restore = null) {
     const r = state.results[state.active];
     setStatus(`Trip: ${fmtDur(r.route.duration)}, ${fmtKm(r.route.distance)} without stops.${timetableNote(r.timetableDays)}${errors.length ? ' ' + errors.join(' ') : ''}`);
     refresh();
-    for (const p of Object.keys(state.results)) checkMenus(p);
+    for (const p of Object.keys(state.results)) checkMenus(p, current);
   } catch (err) {
+    if (!current()) return;
     providers.forEach(p => failProgress(p, err.message));
     setStatus(err.message, 'err');
   } finally {
-    $('#go').disabled = false;
+    if (current()) $('#go').disabled = false;
   }
 }
 
@@ -454,7 +492,7 @@ function transitHtml(trip, q, stops) {
 }
 
 // ---------- menu checks ----------
-async function checkMenus(provider) {
+async function checkMenus(provider, current) {
   const res = state.results[provider];
   const jobs = [];
   res.wants.forEach(w => {
@@ -482,11 +520,13 @@ async function checkMenus(provider) {
   const worker = async () => {
     while (i < jobs.length) {
       const { p, want } = jobs[i++];
+      if (!current()) return;
       try {
         p.menu = await api('/api/menu', { website: p.website, want });
       } catch {
         p.menu = { status: 'unknown', reason: "Couldn't check the menu" };
       }
+      if (!current()) return;
       counts[p.menu.status in counts ? p.menu.status : 'unknown']++;
       done++;
       stepUpdate(provider, 'menus', {
@@ -498,6 +538,7 @@ async function checkMenus(provider) {
     }
   };
   await Promise.all(Array.from({ length: MENU_CONCURRENCY }, worker));
+  if (!current()) return;
   const parts = [`${counts.on} on menu`, counts.not_found && `${counts.not_found} not found`, counts.unknown && `${counts.unknown} couldn't be read`];
   stepUpdate(provider, 'menus', { state: 'done', detail: parts.filter(Boolean).join(' · ') });
 }
