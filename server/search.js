@@ -72,7 +72,8 @@ function givenElements(body) {
 /**
  * The page searches in parts, so that the visitor's browser can ask OpenStreetMap for places itself
  * (the main place server refuses connections from Cloudflare):
- *   step 'query'  → {query, leaveAt}: what to ask for
+ *   step 'query'  → {query, spec, leaveAt}: what to ask for, as an Overpass query and as rules the
+ *                   page can check against the saved Ontario copy (spec is null if the copy can't answer)
  *   step 'places' → {elements}: ask from here instead, when the browser gets no answer
  *   `elements`    → the rest of the search, with places already found
  * With none of these, it does the whole search.
@@ -102,8 +103,12 @@ export async function runSearch(body, progress = () => {}) {
   if (q.provider === 'google') {
     perWant = await google.findPlaces({ wants, line: sampled });
   } else {
-    const query = osm.placeQuery({ wants, coarseLine: coarse, radius, box });
-    if (body.step === 'query') return { query, leaveAt: q.leaveAt.toISOString() };
+    const args = { wants, coarseLine: coarse, radius, box };
+    const query = osm.placeQuery(args);
+    if (body.step === 'query') {
+      const spec = osm.placeSpec(args);
+      return { query, spec: osm.copyCovers(spec) ? spec : null, leaveAt: q.leaveAt.toISOString() };
+    }
     const elements = givenElements(body) || (await osm.fetchElements(query, noteFor('places')));
     if (body.step === 'places') return { elements };
     perWant = osm.matchPlaces(elements, wants);

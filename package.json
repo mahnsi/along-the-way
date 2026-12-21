@@ -9,6 +9,7 @@
     "start": "node --env-file-if-exists=.env server/index.js",
     "dev": "node --watch --env-file-if-exists=.env server/index.js",
     "learn": "node scripts/learn-dishes.js && node scripts/learn-cuisines.js",
+    "places": "node scripts/build-places.js",
     "deploy": "npx -y -p node@24 -p wrangler@4 wrangler deploy",
     "test": "node --test test/*.test.js"
   },
