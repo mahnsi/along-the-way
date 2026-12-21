@@ -2,6 +2,7 @@ import { ordered, defaultPicks, tripStops } from './rank.js';
 import { encodeState, decodeState } from './share.js';
 import { geocode, reverse } from './geocode.js';
 import { findElements } from './places.js';
+import { findLocal } from './localplaces.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -328,12 +329,19 @@ async function streamSearch(body, onProgress = () => {}, signal) {
   }
 }
 
-/** One search. For OpenStreetMap, the browser fetches the places between two requests to our server. */
+const savedDate = d => new Date(`${d}T12:00:00`).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' });
+
+/**
+ * One search. For OpenStreetMap, the browser finds the places between two requests to our server:
+ * from the saved Ontario copy when it can, otherwise from the public place servers.
+ */
 async function runSearch(body, onProgress) {
   if (body.provider !== 'osm') return streamSearch(body, onProgress);
-  const { query, leaveAt } = await streamSearch({ ...body, step: 'query' }, onProgress);
+  const { query, spec, leaveAt } = await streamSearch({ ...body, step: 'query' }, onProgress);
   const rest = { ...body, leaveAt }; // "now" must mean the same moment throughout
-  const elements = await findElements(
+  const saved = await findLocal(spec);
+  if (saved) onProgress({ step: 'places', state: 'note', note: `Using the app's saved copy of Ontario's places (from ${savedDate(saved.date)}).` });
+  const elements = saved?.elements ?? await findElements(
     query,
     async signal => (await streamSearch({ ...rest, step: 'places' }, undefined, signal)).elements,
     note => onProgress({ step: 'places', state: 'note', note }),

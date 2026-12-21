@@ -2,6 +2,7 @@
 import { tryLast } from '#platform';
 import { fetchJSON, firstWorking, ServiceError } from '../http.js';
 import { FOOD_AMENITIES, NAME_SEARCH_KEYS, normalize } from '../match.js';
+import { SKIPPED_UNNAMED, condHolds, tagsWanted } from '../../web/placefilter.js';
 
 const OSRM = {
   drive: ['https://routing.openstreetmap.de/routed-car', 'https://router.project-osrm.org'],
@@ -136,12 +137,10 @@ function whyMatched(t, w) {
 }
 
 /**
- * One Overpass query for all wants: first select places in the corridor with cheap key filters,
- * then narrow those sets.
+ * What to look for, for all wants at once (see web/placefilter.js): first sets of places picked
+ * with cheap key filters, then rules that narrow those sets.
  */
-export function placeQuery({ wants, coarseLine, radius, box }) {
-  const lineStr = coarseLine.map(p => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(',');
-  const around = `(around:${radius},${lineStr})`;
+export function placeSpec({ wants, coarseLine, radius, box }) {
   const reSafe = s => s.replace(/["\\]/g, '');
   // Name regex that tolerates punctuation between words: "mcdonald s" matches "McDonald's".
   const nameRe = term => reSafe(term).split(' ').join('.{0,2}');
@@ -149,37 +148,60 @@ export function placeQuery({ wants, coarseLine, radius, box }) {
   const amenityTypes = [FOOD_AMENITIES, ...wants.map(w => w.amenities).filter(Boolean)].join('|');
   const needShops = wants.some(w => w.shops || w.nameSearch);
   const nameSearch = wants.some(w => w.nameSearch);
-  const sets = [`nwr["amenity"~"^(${amenityTypes})$"]${around}->.am;`];
-  if (needShops) sets.push(`nwr["shop"]${around}->.sh;`);
+  const sets = { am: ['amenity', '~', `^(${amenityTypes})$`] };
+  if (needShops) sets.sh = ['shop'];
   // Words we don't know (e.g. a brand like "Fit4Less"): also look at names of gyms, hotels, clinics, offices…
-  if (nameSearch) NAME_SEARCH_KEYS.forEach((k, i) => sets.push(`nwr["${k}"]${around}->.n${i};`));
+  if (nameSearch) NAME_SEARCH_KEYS.forEach((k, i) => { sets[`n${i}`] = [k]; });
 
-  const keep = [];
+  const rules = [];
+  const add = (set, ...conds) => rules.push(set ? { set, conds } : { conds });
   for (const w of wants) {
-    if (w.cuisines) keep.push(`nwr.am["cuisine"~"${reSafe(w.cuisines)}",i];`);
-    if (w.amenities) keep.push(`nwr.am["amenity"~"^(${w.amenities})$"];`);
+    if (w.cuisines) add('am', ['cuisine', '~i', reSafe(w.cuisines)]);
+    if (w.amenities) add('am', ['amenity', '~', `^(${w.amenities})$`]);
     for (const { tags } of w.types) {
       const pairs = Object.entries(tags);
       const [k0, v0] = pairs[0];
-      const has = ([k, v]) => `["${k}"~"(^|;) *${reSafe(v)} *(;|$)"]`;
-      keep.push(`nwr["${k0}"="${reSafe(v0)}"]${pairs.slice(1).map(has).join('')}${around};`);
-      if (pairs.length > 1 && w.term) keep.push(`nwr["${k0}"="${reSafe(v0)}"]["name"~"${nameRe(w.term)}",i]${around};`);
+      add(null, [k0, '=', reSafe(v0)], ...pairs.slice(1).map(([k, v]) => [k, '~', `(^|;) *${reSafe(v)} *(;|$)`]));
+      if (pairs.length > 1 && w.term) add(null, [k0, '=', reSafe(v0)], ['name', '~i', nameRe(w.term)]);
     }
     if (w.term) {
-      keep.push(`nwr.am["name"~"${nameRe(w.term)}",i];`);
-      keep.push(`nwr.am["cuisine"~"${reSafe(w.term.replace(/ /g, '_'))}",i];`);
+      add('am', ['name', '~i', nameRe(w.term)]);
+      add('am', ['cuisine', '~i', reSafe(w.term.replace(/ /g, '_'))]);
     }
-    if (needShops && w.shops) keep.push(`nwr.sh["shop"~"^(${w.shops})$"];`);
-    if (needShops && w.term && (w.kind === 'item' || w.nameSearch)) keep.push(`nwr.sh["name"~"${nameRe(w.term)}",i];`);
+    if (needShops && w.shops) add('sh', ['shop', '~', `^(${w.shops})$`]);
+    if (needShops && w.term && (w.kind === 'item' || w.nameSearch)) add('sh', ['name', '~i', nameRe(w.term)]);
     if (w.nameSearch && w.term) {
       NAME_SEARCH_KEYS.forEach((_, i) => {
-        keep.push(`nwr.n${i}["name"~"${nameRe(w.term)}",i];`, `nwr.n${i}["brand"~"${nameRe(w.term)}",i];`);
+        add(`n${i}`, ['name', '~i', nameRe(w.term)]);
+        add(`n${i}`, ['brand', '~i', nameRe(w.term)]);
       });
     }
   }
+  const unique = [...new Map(rules.map(r => [JSON.stringify(r), r])).values()];
+  const line = coarseLine.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]);
+  return { sets, rules: unique, line, radius, box: box.map(v => +v.toFixed(4)) };
+}
 
-  const bboxStr = box.map(v => v.toFixed(4)).join(',');
-  return `[out:json][timeout:60][bbox:${bboxStr}];${sets.join('')}(${[...new Set(keep)].join('')});out center tags 800;`;
+/** Can the saved Ontario copy answer this? Not if it asks for a kind of place the copy leaves out. */
+export function copyCovers(spec) {
+  for (const [k, values] of Object.entries(SKIPPED_UNNAMED)) {
+    for (const v of values) {
+      const place = { [k]: v };
+      if (tagsWanted(place, spec) || spec.rules.some(r => r.conds.some(c => c[0] === k && condHolds(place, c)))) return false;
+    }
+  }
+  return true;
+}
+
+const qlCond = ([k, op, v]) => (!op ? `["${k}"]` : op === '=' ? `["${k}"="${v}"]` : `["${k}"~"${v}"${op === '~i' ? ',i' : ''}]`);
+
+/** The same spec as one Overpass query. */
+export function placeQuery(args) {
+  const { sets, rules, line, radius, box } = placeSpec(args);
+  const around = `(around:${radius},${line.map(p => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(',')})`;
+  const setQl = Object.entries(sets).map(([name, c]) => `nwr${qlCond(c)}${around}->.${name};`);
+  const ruleQl = rules.map(r => (r.set ? `nwr.${r.set}${r.conds.map(qlCond).join('')};` : `nwr${r.conds.map(qlCond).join('')}${around};`));
+  return `[out:json][timeout:60][bbox:${box.map(v => v.toFixed(4)).join(',')}];${setQl.join('')}(${ruleQl.join('')});out center tags 800;`;
 }
 
 /** Run a place query from here. The page normally does this itself (web/places.js); this is the backup. */

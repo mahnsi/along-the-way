@@ -3,3 +3,5 @@ node_modules/
 server/.cache/
 .DS_Store
 .wrangler/
+.cache/
+web/tiles/
